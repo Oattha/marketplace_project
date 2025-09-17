@@ -1,0 +1,220 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enum สำหรับสถานะ Listing
+enum ListingStatus {
+  open
+  pending
+  completed
+  canceled
+}
+
+// Enum สำหรับสถานะ Trade
+enum TradeStatus {
+  requested   // เพิ่งขอเทรด ยังไม่ยืนยัน
+  pending
+  accepted
+  declined
+  completed
+  canceled
+}
+
+// Enum สำหรับคะแนนเรตติ้ง (1-5)
+enum RatingValue {
+  one
+  two
+  three
+  four
+  five
+}
+
+model User {
+  id                Int       @id @default(autoincrement())
+  email             String    @unique
+  password          String?
+  name              String?
+  picture           String?
+  role              String    @default("user")
+  enabled           Boolean   @default(false) // 🔒 ค่าเริ่มต้นปิด จนกว่าจะยืนยัน OTP
+  phone             String?
+  address           String?
+  listings          Listing[]
+  tradesAsRequester Trade[]   @relation("RequesterTrades")
+  tradesAsResponder Trade[]   @relation("ResponderTrades")
+  sentMessages      Message[] @relation("SentMessages")
+  receivedMessages  Message[] @relation("ReceivedMessages")
+  conversations1    Conversation[] @relation("User1Conversations")
+  conversations2    Conversation[] @relation("User2Conversations")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  products          Product[] 
+
+  ratingsGiven    UserRating[] @relation("UserRatingReviewer")
+  ratingsReceived UserRating[] @relation("UserRatingReviewee")
+  reportsMade     UserReport[] @relation("UserReportReporter")
+  reportsReceived UserReport[] @relation("UserReportReported")
+
+  // 🔑 ฟิลด์ OTP Verification
+  otpCode   String?
+  otpExpire DateTime?
+}
+
+
+model Product {
+  id          Int       @id @default(autoincrement())
+  title       String
+  description String
+  price       Float
+  quantity    Int       @default(1)
+  images      Image[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  category    Category? @relation(fields: [categoryId], references: [id])
+  categoryId  Int?
+  ownerId     Int?      
+  owner       User?     @relation(fields: [ownerId], references: [id])
+  listings    Listing[]
+}
+
+model Listing {
+  id           Int           @id @default(autoincrement())
+  title        String
+  description  String
+  product      Product       @relation(fields: [productId], references: [id])
+  productId    Int
+  owner        User          @relation(fields: [ownerId], references: [id])
+  ownerId      Int
+  desiredItems String?
+  status       ListingStatus @default(open)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  trades   Trade[]
+  messages Message[] @relation("ListingMessages")
+    // ✅ เพิ่ม relation กับ Conversation
+  conversations Conversation[]
+}
+
+model Trade {
+  id        Int     @id @default(autoincrement())
+  listing   Listing @relation(fields: [listingId], references: [id])
+  listingId Int
+
+  requester   User @relation("RequesterTrades", fields: [requesterId], references: [id])
+  requesterId Int
+
+  responder   User @relation("ResponderTrades", fields: [responderId], references: [id])
+  responderId Int
+
+  status      TradeStatus @default(pending)
+  appointment DateTime?
+  location    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages Message[]
+  ratings  UserRating[]
+}
+
+// ✅ Conversation แยกชัดเจน
+model Conversation {
+  id        Int       @id @default(autoincrement())
+  user1Id   Int
+  user2Id   Int
+  listingId Int?       // เพิ่มช่องสำหรับแยกตามสินค้า
+  messages  Message[]
+  createdAt DateTime  @default(now())
+
+  user1 User @relation("User1Conversations", fields: [user1Id], references: [id])
+  user2 User @relation("User2Conversations", fields: [user2Id], references: [id])
+  listing Listing? @relation(fields: [listingId], references: [id])
+
+  @@unique([user1Id, user2Id, listingId]) // ตอนนี้สามารถมีหลาย conversation ต่อคู่ user ตาม listing
+}
+
+
+// ปรับ Message ให้ผูก Conversation
+model Message {
+  id             Int       @id @default(autoincrement())
+  content        String
+  senderId       Int
+  receiverId     Int
+  conversationId Int?      // optional ถ้าเป็นแชทส่วนตัว
+  conversation   Conversation? @relation(fields: [conversationId], references: [id])
+
+  trade   Trade? @relation(fields: [tradeId], references: [id])
+  tradeId Int?
+
+  listing   Listing? @relation("ListingMessages", fields: [listingId], references: [id])
+  listingId Int?
+
+  createdAt DateTime @default(now())
+  read      Boolean  @default(false)
+
+  images Image[]
+  
+  sender   User @relation("SentMessages", fields: [senderId], references: [id])
+  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
+}
+
+model Category {
+  id        Int       @id @default(autoincrement())
+  name      String
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Image {
+  id         Int      @id @default(autoincrement())
+  asset_id   String
+  public_id  String
+  url        String
+  secure_url String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  product   Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId Int?
+
+  message   Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  messageId Int?
+}
+
+// ✅ UserRating
+model UserRating {
+  id         Int  @id @default(autoincrement())
+  reviewer   User @relation("UserRatingReviewer", fields: [reviewerId], references: [id])
+  reviewerId Int
+  reviewee   User @relation("UserRatingReviewee", fields: [revieweeId], references: [id])
+  revieweeId Int
+
+  trade   Trade? @relation(fields: [tradeId], references: [id])
+  tradeId Int?
+
+  rating    RatingValue
+  comment   String?
+  createdAt DateTime    @default(now())
+
+  @@unique([reviewerId, revieweeId, tradeId])
+}
+
+// ✅ UserReport
+model UserReport {
+  id             Int  @id @default(autoincrement())
+  reporter       User @relation("UserReportReporter", fields: [reporterId], references: [id])
+  reporterId     Int
+  reportedUser   User @relation("UserReportReported", fields: [reportedUserId], references: [id])
+  reportedUserId Int
+
+  reason    String
+  details   String?
+  createdAt DateTime @default(now())
+}

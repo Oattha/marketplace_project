@@ -1,0 +1,9 @@
+# Ignore env files
+client/.env
+server/.env
+
+# Env files
+.env
+.env.local
+.env.*.local
+# Local env files
